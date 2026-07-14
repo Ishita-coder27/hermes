@@ -38,9 +38,12 @@ Everything sits behind interfaces (`broker.Broker`, `store.Store`, `idempotency.
 `provider.Provider`). The default implementations are **in-memory but faithfully model Redis
 Streams consumer-group semantics** (pending-entries list, `XAUTOCLAIM`-style reclaim, delivery
 counts) — so the full system runs and every guarantee is proven with fast `go test -race`, no
-Docker required. The Redis Streams and Postgres adapters implement the same contracts for
-production (see roadmap). This is deliberate: Redis Streams forces the reliability logic to live
-in Hermes (hand-built ack/claim/retry/DLQ) rather than being hidden by the broker.
+Docker required. The **Redis Streams broker** (`internal/broker/redisstream`), **Redis
+idempotency store** (`internal/idempotency/redisidem`), and **Postgres store**
+(`internal/store/postgres`) implement the identical interfaces for real multi-process
+deployment. This is deliberate: Redis Streams forces the reliability logic to live in Hermes
+(hand-built ack/claim/retry/DLQ via `XADD`/`XREADGROUP`/`XACK`/`XAUTOCLAIM`) rather than being
+hidden by the broker.
 
 ## Run it (no dependencies)
 
@@ -60,9 +63,20 @@ curl localhost:8080/metrics          # Prometheus metrics
 ## Test
 
 ```bash
-go test ./... -race        # unit + integration + chaos, all green
-make up                    # optional: postgres/redis/prometheus/grafana for the prod adapters
+go test ./... -race        # unit + worker-contract + chaos, all green (no infra needed)
 ```
+
+## Run on real infrastructure (Redis Streams + Postgres)
+
+```bash
+make up          # start redis, postgres, prometheus, grafana (Docker)
+make itest       # integration tests against real Redis + Postgres
+make run-infra   # run the server backed by Redis Streams + Postgres
+```
+
+`cmd/hermes` selects backends at startup: with `HERMES_REDIS_ADDR` and `HERMES_PG_DSN` set it
+uses Redis Streams + Postgres (multi-process-capable); otherwise the in-memory backends. The
+integration tests (`test/integration`) skip automatically when those env vars are absent.
 
 ## Layout
 
@@ -82,14 +96,15 @@ test/chaos/      no-loss / no-duplicate assertion under randomized crashes
 docs/DESIGN.md   architecture, guarantees, data model, build plan, interview notes
 ```
 
-## Roadmap (production swap-ins)
+## Roadmap
 
-- [ ] Redis Streams `broker.Broker` adapter (`internal/broker/redis`) + integration test vs `make up`
-- [ ] Postgres `store.Store` adapter (event log, outbox, projections)
+- [x] Redis Streams `broker.Broker` adapter (`internal/broker/redisstream`) + integration tests
+- [x] Redis idempotency store (`internal/idempotency/redisidem`) for cross-process dedup
+- [x] Postgres `store.Store` adapter — event log, transactional outbox, projections (`internal/store/postgres`)
 - [ ] Real provider adapters (SendGrid / Twilio / FCM) behind the existing `Provider` interface
 - [ ] Kafka adapter as the second `Broker` implementation (native partition ordering)
 - [ ] OpenTelemetry tracing + Grafana dashboards
 - [ ] Load benchmark on real infra (throughput, p50/p95/p99) + published results
 
-The core engineering — the guarantees above — is complete and tested; the roadmap items are
-mechanical adapters behind interfaces that already exist.
+The core engineering and the Redis/Postgres adapters are complete and covered by tests; the
+remaining items are additional adapters behind interfaces that already exist.

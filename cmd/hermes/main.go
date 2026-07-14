@@ -1,8 +1,10 @@
-// Command hermes runs the whole pipeline in a single process using the
-// in-memory backends: ingest API -> transactional outbox -> relay -> events
-// stream -> dispatcher fan-out -> per-channel workers -> delivery. It is the
-// zero-dependency way to see the system end to end (no Docker required). The
-// same wiring runs against Redis/Postgres by swapping the interface impls.
+// Command hermes runs the whole pipeline: ingest API -> transactional outbox ->
+// relay -> events stream -> dispatcher fan-out -> per-channel workers -> delivery.
+//
+// Backends are chosen at startup: if HERMES_REDIS_ADDR and HERMES_PG_DSN are both
+// set it runs on Redis Streams + Postgres (real, multi-process-capable infra);
+// otherwise it uses the in-memory implementations (zero dependencies). The wiring
+// is identical either way because everything is behind interfaces.
 package main
 
 import (
@@ -10,6 +12,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -19,30 +22,32 @@ import (
 
 	"github.com/Ishita-coder27/hermes/internal/broker"
 	"github.com/Ishita-coder27/hermes/internal/broker/memory"
+	"github.com/Ishita-coder27/hermes/internal/broker/redisstream"
 	"github.com/Ishita-coder27/hermes/internal/dispatch"
 	"github.com/Ishita-coder27/hermes/internal/idempotency"
+	"github.com/Ishita-coder27/hermes/internal/idempotency/redisidem"
 	"github.com/Ishita-coder27/hermes/internal/model"
 	"github.com/Ishita-coder27/hermes/internal/obs"
 	"github.com/Ishita-coder27/hermes/internal/provider"
 	"github.com/Ishita-coder27/hermes/internal/store"
+	pg "github.com/Ishita-coder27/hermes/internal/store/postgres"
 	"github.com/Ishita-coder27/hermes/internal/worker"
 )
 
 const partitions = 1
 
+var channels = []model.Channel{model.ChannelEmail, model.ChannelInApp}
+
 func main() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	b := memory.New()
-	st := store.NewMemory()
-	idem := idempotency.NewMemory()
+	b, st, idem, cleanup, err := buildBackends(ctx)
+	if err != nil {
+		log.Fatalf("backends: %v", err)
+	}
+	defer cleanup()
 	m := obs.NewMetrics()
-
-	st.SeedTemplate("order.shipped", model.ChannelEmail, "Hi {{name}}, your order {{order}} shipped!")
-	st.SeedTemplate("order.shipped", model.ChannelInApp, "Order {{order}} shipped")
-
-	channels := []model.Channel{model.ChannelEmail, model.ChannelInApp}
 
 	disp := &dispatch.Dispatcher{Broker: b, Store: st, Partitions: partitions, Metrics: m}
 	go func() { _ = disp.Run(ctx, "dispatch", "d1") }()
@@ -92,9 +97,37 @@ func main() {
 	log.Println("hermes stopped")
 }
 
-// relay publishes unpublished outbox rows to the events stream (the outbox
-// pattern: DB write and broker publish can't share a transaction, so a relay
-// bridges them with at-least-once publication, deduped downstream by event id).
+// buildBackends selects Redis+Postgres when both env vars are set, else in-memory.
+func buildBackends(ctx context.Context) (broker.Broker, store.Store, idempotency.Store, func(), error) {
+	redisAddr := os.Getenv("HERMES_REDIS_ADDR")
+	pgDSN := os.Getenv("HERMES_PG_DSN")
+
+	if redisAddr != "" && pgDSN != "" {
+		rb := redisstream.New(redisAddr)
+		if err := rb.Ping(ctx); err != nil {
+			return nil, nil, nil, nil, fmt.Errorf("redis ping: %w", err)
+		}
+		pgs, err := pg.New(ctx, pgDSN)
+		if err != nil {
+			return nil, nil, nil, nil, fmt.Errorf("postgres: %w", err)
+		}
+		_ = pgs.SeedTemplate(ctx, "order.shipped", model.ChannelEmail, "Hi {{name}}, your order {{order}} shipped!")
+		_ = pgs.SeedTemplate(ctx, "order.shipped", model.ChannelInApp, "Order {{order}} shipped")
+		idem := redisidem.New(redisAddr)
+		cleanup := func() { _ = rb.Close(); pgs.Close(); _ = idem.Close() }
+		log.Println("backends: Redis Streams + Postgres")
+		return rb, pgs, idem, cleanup, nil
+	}
+
+	mb := memory.New()
+	ms := store.NewMemory()
+	ms.SeedTemplate("order.shipped", model.ChannelEmail, "Hi {{name}}, your order {{order}} shipped!")
+	ms.SeedTemplate("order.shipped", model.ChannelInApp, "Order {{order}} shipped")
+	log.Println("backends: in-memory")
+	return mb, ms, idempotency.NewMemory(), func() {}, nil
+}
+
+// relay publishes unpublished outbox rows to the events stream (outbox pattern).
 func relay(ctx context.Context, b broker.Broker, st store.Store) {
 	t := time.NewTicker(20 * time.Millisecond)
 	defer t.Stop()
