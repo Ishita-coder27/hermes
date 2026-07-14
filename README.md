@@ -1,5 +1,11 @@
 # Hermes — Event-Driven Notification System
 
+![Go](https://img.shields.io/badge/Go-1.25-00ADD8?logo=go&logoColor=white)
+![Tests](https://img.shields.io/badge/tests-passing-brightgreen)
+![License](https://img.shields.io/badge/license-MIT-blue)
+
+**Repository:** https://github.com/Ishita-coder27/hermes
+
 A production-grade notification platform in Go, built to demonstrate the *hard* parts of
 asynchronous backend engineering: **delivery guarantees, idempotency, dead-letter handling,
 retries with backoff, fan-out, ordering, backpressure, circuit-breaker failover, and
@@ -108,3 +114,7 @@ docs/DESIGN.md   architecture, guarantees, data model, build plan, interview not
 
 The core engineering and the Redis/Postgres adapters are complete and covered by tests; the
 remaining items are additional adapters behind interfaces that already exist.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
