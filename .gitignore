@@ -1,0 +1,33 @@
+# ---- env & secrets ----
+.env
+.env.local
+*.local
+
+# ---- node ----
+node_modules/
+dist/
+.next/
+
+# ---- python ----
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+
+# ---- go ----
+bin/
+*.exe
+*.test
+*.out
+vendor/
+
+# ---- data / logs ----
+*.log
+data/
+tmp/
+
+# ---- os / editor ----
+.DS_Store
+.idea/
+.vscode/
