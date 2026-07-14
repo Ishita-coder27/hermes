@@ -24,12 +24,12 @@ test:          ## Run unit + chaos tests (integration tests skip without infra)
 
 itest:         ## Run integration tests against `make up` services (redis + postgres)
 	HERMES_REDIS_ADDR=localhost:6379 \
-	HERMES_PG_DSN="postgres://hermes:hermes@localhost:5432/hermes?sslmode=disable" \
+	HERMES_PG_DSN="postgres://hermes:hermes@localhost:5433/hermes?sslmode=disable" \
 	go test ./test/integration -v -count=1
 
 run-infra:     ## Run the server on real Redis + Postgres backends
 	HERMES_REDIS_ADDR=localhost:6379 \
-	HERMES_PG_DSN="postgres://hermes:hermes@localhost:5432/hermes?sslmode=disable" \
+	HERMES_PG_DSN="postgres://hermes:hermes@localhost:5433/hermes?sslmode=disable" \
 	go run ./cmd/hermes
 
 lint:          ## Vet + format check
